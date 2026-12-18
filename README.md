@@ -69,6 +69,8 @@ A dedicated hostname needs no path rewriting. For a subpath, keep the browser UR
 Edit `dist/config.yaml` for shared changes:
 
 - `application`: page title and introduction.
+- `groupMapper`: initial switch state, generated name suffix, source user attribute, target claim name, and SAML attribute name format.
+- `audienceMapper`: initial OIDC custom audience switch state, generated name suffix, and default audience value. A blank default lets the user enter it.
 - `policy`: required application fields, OIDC PKCE method, initial OIDC switch values (`oidcDefaults`), and SAML signing options.
 - `instances`: stable ID, display name, description, existing provider alias, fixed `realmId`, and localhost policy.
 - `scopes.oidc` and `scopes.saml` within each instance: existing scope name, assignment (`default`, `optional`, or `none`), and a `required` boolean. Required assignments cannot be changed in the request form.
@@ -128,6 +130,14 @@ Each application downloads as a single file, such as `exampleapp.tf`, containing
 `realm_id` always comes from the selected instance's `realmId`; requesters cannot edit it. `name` is the entered application name, and `enabled` is always `true`. Access type is a dropdown. Standard flow, implicit flow, direct access grants, and service accounts use keyboard-accessible switches whose values are emitted as Terraform booleans. Service accounts require a confidential client; switching to public turns this setting off.
 
 Only existing scopes are assigned. `keycloak_client_scope_assignments` manages complete assignment sets: include every built-in and custom assignment you want to retain. No catalog means no assignment resource is emitted. Confirm that your pinned Terraform provider supports this resource.
+
+The optional **Group mapper** switch appends a user-attribute mapper at the end of the same file. It is off by default. Standard values live in `groupMapper` in YAML: `nameSuffix: _group_mapper`, `userAttribute: role`, and `claimName: groups`. Both the resource identifier and its display name are generated as `exampleapp_group_mapper`; realm and client references match the generated application. Users need only toggle the switch.
+
+For OIDC, this emits `keycloak_openid_user_attribute_protocol_mapper` with `user_attribute = "role"` and `claim_name = "groups"`. For SAML, the equivalent resource is `keycloak_saml_user_attribute_protocol_mapper`, which uses `saml_attribute_name = "groups"` and the configured `samlAttributeNameFormat`. This reads a custom user attribute named `role`; it does not read Keycloak role assignments or group memberships. The user attribute must already be populated by your identity configuration. Other optional mapper settings retain Terraform provider defaults.
+
+Mapper references: [OIDC user attribute mapper](https://registry.terraform.io/providers/keycloak/keycloak/latest/docs/resources/openid_user_attribute_protocol_mapper) and [SAML user attribute mapper](https://registry.terraform.io/providers/keycloak/keycloak/latest/docs/resources/saml_user_attribute_protocol_mapper).
+
+For OIDC clients, the optional **Custom audience** switch reveals a required value field. When enabled, a separate `keycloak_openid_audience_protocol_mapper` resource is appended with `included_custom_audience` set to that value. Its generated name is `exampleapp_audience_mapper`, and it references the same realm and client as the other resources. This field is a string, not a boolean, and belongs to the audience mapper rather than the group mapper or client. The YAML `audienceMapper` section controls `enabledByDefault`, `nameSuffix`, and `defaultValue`. It is off by default and is not applicable to SAML. [Audience mapper reference](https://registry.terraform.io/providers/keycloak/keycloak/latest/docs/resources/openid_audience_protocol_mapper).
 
 The app does not check client ID uniqueness, run Terraform, or submit merge requests. GitLab CI and reviewers still check the generated code and plan. Match organization module/tfvars conventions once a sanitized repository example is available.
 

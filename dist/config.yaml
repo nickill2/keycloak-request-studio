@@ -3,6 +3,20 @@
 application:
   title: Keycloak Request Studio
   description: Describe your application. Validate the details. Take Terraform to review.
+# Optional mapper: read the existing user attribute, not Keycloak group membership.
+# Users only choose whether to include it; these values supply the standard logic.
+groupMapper:
+  enabledByDefault: false
+  nameSuffix: _group_mapper
+  userAttribute: role
+  claimName: groups
+  # SAML calls the claim a SAML attribute and requires a name format.
+  samlAttributeNameFormat: Basic
+# Optional OIDC audience mapper. Leave defaultValue blank for users to supply it.
+audienceMapper:
+  enabledByDefault: false
+  nameSuffix: _audience_mapper
+  defaultValue: ""
 # Application name and client ID are always required. Realm IDs are fixed per instance.
 # The remaining application details can be made optional by removing them here.
 policy:

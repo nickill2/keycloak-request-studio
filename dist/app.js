@@ -225,12 +225,80 @@ const oidcBooleanFields = [
   "serviceAccounts",
 ];
 
+// Older browser overrides may not contain this optional configuration section.
+function groupMapperSettings(config) {
+  return {
+    enabledByDefault: false,
+    nameSuffix: "_group_mapper",
+    userAttribute: "role",
+    claimName: "groups",
+    samlAttributeNameFormat: "Basic",
+    ...config.groupMapper,
+  };
+}
+
+function audienceMapperSettings(config) {
+  return {
+    enabledByDefault: false,
+    nameSuffix: "_audience_mapper",
+    defaultValue: "",
+    ...config.audienceMapper,
+  };
+}
+
 // Check administrator configuration before using it to build the form.
 export function validateConfig(config) {
   if (!Array.isArray(config?.instances) || !config.instances.length) {
     throw Error("Add at least one instance.");
   }
+  if (
+    config.groupMapper !== undefined &&
+    (!config.groupMapper ||
+      typeof config.groupMapper !== "object" ||
+      Array.isArray(config.groupMapper))
+  ) {
+    throw Error("groupMapper must be a configuration mapping.");
+  }
+  const mapper = groupMapperSettings(config);
+  if (
+    typeof mapper.enabledByDefault !== "boolean" ||
+    typeof mapper.nameSuffix !== "string" ||
+    !/^_[a-z][a-z0-9_]*$/.test(mapper.nameSuffix) ||
+    typeof mapper.userAttribute !== "string" ||
+    !mapper.userAttribute.trim() ||
+    typeof mapper.claimName !== "string" ||
+    !mapper.claimName.trim() ||
+    !["Unspecified", "Basic", "URI Reference"].includes(
+      mapper.samlAttributeNameFormat,
+    )
+  ) {
+    throw Error(
+      "Group mapper needs a boolean enabledByDefault, identifier nameSuffix, userAttribute, claimName, and a valid SAML attribute name format.",
+    );
+  }
   const fields = ["name", "clientId", "owner", "description"];
+  if (
+    config.audienceMapper !== undefined &&
+    (!config.audienceMapper ||
+      typeof config.audienceMapper !== "object" ||
+      Array.isArray(config.audienceMapper))
+  ) {
+    throw Error("audienceMapper must be a configuration mapping.");
+  }
+  const audience = audienceMapperSettings(config);
+  if (
+    typeof audience.enabledByDefault !== "boolean" ||
+    typeof audience.nameSuffix !== "string" ||
+    !/^_[a-z][a-z0-9_]*$/.test(audience.nameSuffix) ||
+    typeof audience.defaultValue !== "string"
+  ) {
+    throw Error(
+      "Audience mapper needs a boolean enabledByDefault, identifier nameSuffix, and string defaultValue.",
+    );
+  }
+  if (audience.nameSuffix === mapper.nameSuffix) {
+    throw Error("Audience and group mappers must use different name suffixes.");
+  }
   if (
     config.policy?.requiredFields &&
     (!Array.isArray(config.policy.requiredFields) ||
@@ -322,6 +390,31 @@ function validUrl(value, instance, originOnly = false) {
 // Return field errors instead of throwing, so the UI can display them together.
 export function validate(request, config) {
   const errors = {};
+  if (
+    request.customAudienceEnabled !== undefined &&
+    typeof request.customAudienceEnabled !== "boolean"
+  ) {
+    errors.customAudienceEnabled = "Choose on or off for the custom audience.";
+  }
+  if (request.customAudienceEnabled === true) {
+    if (request.protocol !== "oidc") {
+      errors.customAudienceEnabled =
+        "Custom audience mapping is available for OIDC only.";
+    }
+    if (
+      typeof request.customAudience !== "string" ||
+      !request.customAudience.trim()
+    ) {
+      errors.customAudience =
+        "Enter the custom audience to include in the token.";
+    }
+  }
+  if (
+    request.groupMapper !== undefined &&
+    typeof request.groupMapper !== "boolean"
+  ) {
+    errors.groupMapper = "Choose on or off for the group mapper.";
+  }
   const instance = config.instances.find(
     (instance) => instance.id === request.instance,
   );
@@ -496,6 +589,48 @@ export function generate(request, config) {
     }
     terraformLines.push("}");
   }
+  if (request.groupMapper === true) {
+    const mapper = groupMapperSettings(config);
+    const mapperName = applicationSlug(request.name) + mapper.nameSuffix;
+    const mapperResourceType =
+      request.protocol === "oidc"
+        ? "keycloak_openid_user_attribute_protocol_mapper"
+        : "keycloak_saml_user_attribute_protocol_mapper";
+
+    // Attach directly to this client, after all scope assignments in the same file.
+    terraformLines.push(
+      "",
+      `resource "${mapperResourceType}" "${mapperName}" {`,
+      `  provider = keycloak.${instance.providerAlias}`,
+      `  realm_id = ${hcl(instance.realmId)}`,
+      `  client_id = ${resourceType}.${resourceName(request)}.id`,
+      `  name = ${hcl(mapperName)}`,
+      `  user_attribute = ${hcl(mapper.userAttribute)}`,
+    );
+    if (request.protocol === "oidc") {
+      terraformLines.push(`  claim_name = ${hcl(mapper.claimName)}`);
+    } else {
+      terraformLines.push(
+        `  saml_attribute_name = ${hcl(mapper.claimName)}`,
+        `  saml_attribute_name_format = ${hcl(mapper.samlAttributeNameFormat)}`,
+      );
+    }
+    terraformLines.push("}");
+  }
+  if (request.customAudienceEnabled === true) {
+    const audience = audienceMapperSettings(config);
+    const mapperName = applicationSlug(request.name) + audience.nameSuffix;
+    terraformLines.push(
+      "",
+      `resource "keycloak_openid_audience_protocol_mapper" "${mapperName}" {`,
+      `  provider = keycloak.${instance.providerAlias}`,
+      `  realm_id = ${hcl(instance.realmId)}`,
+      `  client_id = keycloak_openid_client.${resourceName(request)}.id`,
+      `  name = ${hcl(mapperName)}`,
+      `  included_custom_audience = ${hcl(request.customAudience.trim())}`,
+      "}",
+    );
+  }
   return terraformLines.join("\n") + "\n";
 }
 export function mergeRequest(request, config) {
@@ -554,6 +689,9 @@ async function initializeApplication() {
     ]);
     renderRealm();
     applyOidcDefaults();
+    form.elements.groupMapper.checked =
+      groupMapperSettings(config).enabledByDefault;
+    applyAudienceDefaults();
     document.title = config.application?.title || "Keycloak Request Studio";
     queryElement(".intro p:last-child").textContent =
       config.application?.description ||
@@ -595,6 +733,11 @@ async function initializeApplication() {
         defaults[field] ?? field === "standardFlow";
     }
   }
+  function applyAudienceDefaults() {
+    const audience = audienceMapperSettings(config);
+    form.elements.customAudienceEnabled.checked = audience.enabledByDefault;
+    form.elements.customAudience.value = audience.defaultValue;
+  }
   function readForm() {
     const request = Object.fromEntries(new FormData(form));
     return {
@@ -604,6 +747,10 @@ async function initializeApplication() {
       implicitFlow: form.elements.implicitFlow.checked,
       directAccessGrants: form.elements.directAccessGrants.checked,
       serviceAccounts: form.elements.serviceAccounts.checked,
+      groupMapper: form.elements.groupMapper.checked,
+      customAudienceEnabled:
+        activeProtocol === "oidc" &&
+        form.elements.customAudienceEnabled.checked,
       scopes: Object.fromEntries(
         [...document.querySelectorAll("[data-scope]")].map((element) => [
           element.dataset.scope,
@@ -616,6 +763,12 @@ async function initializeApplication() {
     queryElement("#oidc-fields").hidden = activeProtocol !== "oidc";
     queryElement("#saml-fields").hidden = activeProtocol !== "saml";
     queryElement("#origins-label").hidden = activeProtocol !== "oidc";
+    queryElement("#custom-audience-section").hidden = activeProtocol !== "oidc";
+    const audienceEnabled =
+      activeProtocol === "oidc" && form.elements.customAudienceEnabled.checked;
+    queryElement("#custom-audience-value").hidden = !audienceEnabled;
+    form.elements.customAudience.required = audienceEnabled;
+    form.elements.customAudience.disabled = !audienceEnabled;
     form.elements.serviceAccounts.disabled =
       form.elements.access.value !== "CONFIDENTIAL";
     if (form.elements.serviceAccounts.disabled) {
@@ -627,6 +780,11 @@ async function initializeApplication() {
           protocol: activeProtocol,
         })
       : "";
+    const mapper = groupMapperSettings(config);
+    queryElement("#group-mapper-description").textContent =
+      activeProtocol === "oidc"
+        ? `Map the ${mapper.userAttribute} user attribute to the ${mapper.claimName} token claim.`
+        : `Map the ${mapper.userAttribute} user attribute to the ${mapper.claimName} SAML attribute.`;
     queryElement("#client-label span").textContent =
       activeProtocol === "saml" ? "Entity ID *" : "Client ID *";
     queryElement("#redirect-label span").textContent =
@@ -802,6 +960,9 @@ async function initializeApplication() {
     }
     renderScopes();
     applyOidcDefaults();
+    form.elements.groupMapper.checked =
+      groupMapperSettings(config).enabledByDefault;
+    applyAudienceDefaults();
     hasValidated = true;
     updatePreview();
     showNotification("Example loaded. Replace with your application details.");

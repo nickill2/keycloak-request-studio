@@ -247,6 +247,42 @@
                 list is authoritative.
               </p>
             </fieldset>
+            <fieldset>
+              <legend>Optional mappings</legend>
+              <label class="switch">
+                <span>
+                  Group mapper
+                  <small id="group-mapper-description">
+                    Map the role user attribute to the groups claim.
+                  </small>
+                </span>
+                <input name="groupMapper" type="checkbox" role="switch" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+              <div id="custom-audience-section">
+                <label class="switch">
+                  <span>
+                    Custom audience
+                    <small>
+                      Add a custom value to the token's audience claim.
+                    </small>
+                  </span>
+                  <input
+                    name="customAudienceEnabled"
+                    type="checkbox"
+                    role="switch"
+                  />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+                <label id="custom-audience-value" hidden>
+                  Included custom audience *
+                  <input
+                    name="customAudience"
+                    placeholder="e.g. https://api.example.com"
+                  />
+                </label>
+              </div>
+            </fieldset>
             <button class="primary" type="submit">Validate & generate</button>
             <span class="local-note">Processed in your browser</span>
           </form>
@@ -309,7 +345,8 @@
         </aside>
       </div>
       <footer>
-        Keycloak Request Studio
+        <span>Keycloak Request Studio</span>
+        <span class="footer-credit">made with ❤️ by Kroonbot</span>
         <span>OIDC & SAML client requests</span>
       </footer>
     </main>

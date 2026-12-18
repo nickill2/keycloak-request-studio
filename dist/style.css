@@ -482,8 +482,16 @@ footer {
   padding: 22px 0;
   font-size: 0.75rem;
   color: #7a8a86;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+}
+footer > :last-child {
+  text-align: right;
+}
+.footer-credit {
+  text-align: center;
 }
 /* Local configuration editor and notifications. */
 dialog {
@@ -571,7 +579,12 @@ dialog p {
   .protocol span {
     font-size: 0.75rem;
   }
-  footer span {
+  footer {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    text-align: center;
+  }
+  footer > :last-child {
     display: none;
   }
 }

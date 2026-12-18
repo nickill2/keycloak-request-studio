@@ -246,3 +246,236 @@ test("OIDC switches emit their boolean values and enforce confidential service a
     {},
   );
 });
+
+test("group mapper is optional and is appended after scope assignments", () => {
+  const scopeConfig = {
+    ...config,
+    instances: [
+      {
+        ...config.instances[0],
+        scopes: {
+          oidc: [{ name: "profile", assignment: "default", required: true }],
+        },
+      },
+    ],
+  };
+  const example = {
+    ...request,
+    name: "Exampleapp",
+    scopes: { profile: "default" },
+  };
+  assert.equal(
+    generate(example, scopeConfig),
+    generate({ ...example, groupMapper: false }, scopeConfig),
+  );
+  assert.doesNotMatch(
+    generate(example, scopeConfig),
+    /user_attribute_protocol_mapper/,
+  );
+
+  const terraform = generate({ ...example, groupMapper: true }, scopeConfig);
+  const mapperStart = terraform.indexOf(
+    'resource "keycloak_openid_user_attribute_protocol_mapper"',
+  );
+  assert.ok(
+    mapperStart >
+      terraform.indexOf('resource "keycloak_client_scope_assignments"'),
+  );
+  assert.equal(
+    terraform.slice(mapperStart),
+    [
+      'resource "keycloak_openid_user_attribute_protocol_mapper" "exampleapp_group_mapper" {',
+      "  provider = keycloak.prod",
+      '  realm_id = "apps"',
+      "  client_id = keycloak_openid_client.exampleapp_oidc_client.id",
+      '  name = "exampleapp_group_mapper"',
+      '  user_attribute = "role"',
+      '  claim_name = "groups"',
+      "}",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("mapper standards come from YAML rather than request fields", () => {
+  const mapperConfig = validateConfig({
+    ...config,
+    groupMapper: {
+      enabledByDefault: true,
+      nameSuffix: "_team_mapper",
+      userAttribute: "team",
+      claimName: "app_groups",
+      samlAttributeNameFormat: "Basic",
+    },
+  });
+  const terraform = generate(
+    {
+      ...request,
+      name: "Customer Portal",
+      groupMapper: true,
+      mapperName: "ignored",
+      userAttribute: "ignored",
+      claimName: "ignored",
+    },
+    mapperConfig,
+  );
+  assert.match(terraform, /"customer_portal_team_mapper"/);
+  assert.match(terraform, /user_attribute = "team"/);
+  assert.match(terraform, /claim_name = "app_groups"/);
+  assert.match(
+    terraform,
+    /client_id = keycloak_openid_client.customer_portal_oidc_client.id/,
+  );
+  assert.doesNotMatch(terraform, /ignored/);
+  // Default-on in YAML is only a form default; users can still turn it off.
+  assert.doesNotMatch(
+    generate({ ...request, groupMapper: false }, mapperConfig),
+    /user_attribute_protocol_mapper/,
+  );
+});
+
+test("SAML mapper uses the matching client and SAML-specific attribute fields", () => {
+  const terraform = generate(
+    {
+      ...request,
+      protocol: "saml",
+      groupMapper: true,
+      acs: request.redirects,
+      nameId: "email",
+    },
+    config,
+  );
+  assert.match(
+    terraform,
+    /resource "keycloak_saml_user_attribute_protocol_mapper" "portal_group_mapper"/,
+  );
+  assert.match(
+    terraform,
+    /client_id = keycloak_saml_client.portal_saml_client.id/,
+  );
+  assert.match(terraform, /saml_attribute_name = "groups"/);
+  assert.match(terraform, /saml_attribute_name_format = "Basic"/);
+  assert.doesNotMatch(terraform, /claim_name =/);
+});
+
+test("mapper configuration and switch reject invalid values", () => {
+  assert.ok(validate({ ...request, groupMapper: "false" }, config).groupMapper);
+  for (const groupMapper of [
+    null,
+    [],
+    { enabledByDefault: "true" },
+    { nameSuffix: "_mapper\ninvalid" },
+    { userAttribute: "" },
+    { claimName: false },
+    { samlAttributeNameFormat: "invalid" },
+  ]) {
+    assert.throws(() => validateConfig({ ...config, groupMapper }));
+  }
+});
+
+test("custom audience adds a separate mapper with the configured client reference", () => {
+  const terraform = generate(
+    {
+      ...request,
+      name: "Exampleapp",
+      groupMapper: true,
+      customAudienceEnabled: true,
+      customAudience: "https://api.example.com",
+    },
+    config,
+  );
+  const audienceStart = terraform.indexOf(
+    'resource "keycloak_openid_audience_protocol_mapper"',
+  );
+  assert.ok(
+    audienceStart >
+      terraform.indexOf(
+        'resource "keycloak_openid_user_attribute_protocol_mapper"',
+      ),
+  );
+  assert.equal(
+    terraform.slice(audienceStart),
+    [
+      'resource "keycloak_openid_audience_protocol_mapper" "exampleapp_audience_mapper" {',
+      "  provider = keycloak.prod",
+      '  realm_id = "apps"',
+      "  client_id = keycloak_openid_client.exampleapp_oidc_client.id",
+      '  name = "exampleapp_audience_mapper"',
+      '  included_custom_audience = "https://api.example.com"',
+      "}",
+      "",
+    ].join("\n"),
+  );
+  assert.doesNotMatch(
+    generate(
+      {
+        ...request,
+        customAudienceEnabled: false,
+        customAudience: "https://api.example.com",
+      },
+      config,
+    ),
+    /included_custom_audience/,
+  );
+});
+
+test("custom audience requires a string value, is OIDC-only, and escapes HCL", () => {
+  for (const customAudience of ["", "  ", undefined, false]) {
+    assert.ok(
+      validate(
+        { ...request, customAudienceEnabled: true, customAudience },
+        config,
+      ).customAudience,
+    );
+  }
+  assert.ok(
+    validate({ ...request, customAudienceEnabled: "true" }, config)
+      .customAudienceEnabled,
+  );
+  const samlRequest = {
+    ...request,
+    protocol: "saml",
+    acs: request.redirects,
+    nameId: "email",
+    customAudienceEnabled: true,
+    customAudience: "api",
+  };
+  assert.ok(validate(samlRequest, config).customAudienceEnabled);
+  assert.throws(() => generate(samlRequest, config));
+  assert.ok(
+    generate(
+      {
+        ...request,
+        customAudienceEnabled: true,
+        customAudience: '${untrusted} "quoted"',
+      },
+      config,
+    ).includes("included_custom_audience = " + hcl('${untrusted} "quoted"')),
+  );
+});
+
+test("audience YAML settings validate and control resource naming", () => {
+  const audienceConfig = validateConfig({
+    ...config,
+    audienceMapper: {
+      enabledByDefault: true,
+      nameSuffix: "_api_audience",
+      defaultValue: "api",
+    },
+  });
+  const terraform = generate(
+    { ...request, customAudienceEnabled: true, customAudience: "api" },
+    audienceConfig,
+  );
+  assert.match(terraform, /"portal_api_audience"/);
+  for (const audienceMapper of [
+    null,
+    [],
+    { enabledByDefault: "yes" },
+    { nameSuffix: "_invalid\nvalue" },
+    { nameSuffix: "_group_mapper" },
+    { defaultValue: 123 },
+  ]) {
+    assert.throws(() => validateConfig({ ...config, audienceMapper }));
+  }
+});
