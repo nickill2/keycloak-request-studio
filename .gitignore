@@ -1,0 +1,11 @@
+# Local preview-hosting metadata is not part of the self-hosted application.
+.openai/
+
+# Local dependencies, secrets, and operating-system files.
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db

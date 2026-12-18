@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- All assets are local. This also applies when another static server is used. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Keycloak Request Studio</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./">
+        <span class="logo">K</span>
+        Request Studio
+        <span class="brand-sub">/ Keycloak</span>
+      </a>
+      <button id="settings">Instance settings</button>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <p class="eyebrow">IDENTITY OPERATIONS</p>
+          <h1>A clear path to your next client.</h1>
+          <p>
+            Describe your application. Validate the details. Take Terraform to
+            review.
+          </p>
+        </div>
+        <span class="badge">Terraform + GitLab</span>
+      </div>
+      <div class="workspace">
+        <section class="editor">
+          <div class="section-top">
+            <h2>New client request</h2>
+            <button id="example" class="text-button">Load example</button>
+          </div>
+          <div class="protocols" role="group" aria-label="Client protocol">
+            <button
+              class="protocol selected"
+              data-protocol="oidc"
+              aria-pressed="true"
+            >
+              <b>OpenID Connect</b>
+              <span>Web apps & APIs</span>
+            </button>
+            <button class="protocol" data-protocol="saml" aria-pressed="false">
+              <b>SAML 2.0</b>
+              <span>Enterprise single sign-on</span>
+            </button>
+          </div>
+          <form id="request" novalidate>
+            <fieldset>
+              <legend>Deployment target</legend>
+              <p class="hint">
+                <span id="instance-description">
+                  Select a configured environment.
+                </span>
+              </p>
+              <div class="grid">
+                <label>
+                  Keycloak instance *
+                  <select name="instance" id="instance"></select>
+                </label>
+                <label>
+                  Configured realm
+                  <input
+                    name="realm"
+                    id="realm"
+                    readonly
+                    placeholder="Select an instance"
+                  />
+                </label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Application details</legend>
+              <div class="grid">
+                <label>
+                  Application name *
+                  <input
+                    name="name"
+                    maxlength="30"
+                    placeholder="e.g. Customer portal"
+                    required
+                  />
+                </label>
+                <label id="client-label">
+                  <span>Client ID *</span>
+                  <input
+                    name="clientId"
+                    placeholder="e.g. customer-portal"
+                    required
+                  />
+                </label>
+                <label>
+                  Application owner email *
+                  <input
+                    name="owner"
+                    type="email"
+                    placeholder="team@example.com"
+                    required
+                  />
+                </label>
+                <label>
+                  Terraform resource name
+                  <input
+                    name="resource"
+                    placeholder="customer_portal_oidc_client"
+                    readonly
+                  />
+                </label>
+              </div>
+              <label>
+                Purpose *
+                <textarea
+                  name="description"
+                  rows="2"
+                  placeholder="What is this application used for?"
+                  required
+                ></textarea>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>Authentication settings</legend>
+              <div id="oidc-fields">
+                <label>
+                  Access type *
+                  <select name="access">
+                    <option value="PUBLIC">Public · browser application</option>
+                    <option value="CONFIDENTIAL">
+                      Confidential · server application
+                    </option>
+                  </select>
+                </label>
+                <div class="callout">
+                  Choose the authentication flows this application needs.
+                </div>
+                <div class="flow-switches">
+                  <label class="switch">
+                    <span>
+                      Standard flow
+                      <small>Authorization code grant</small>
+                    </span>
+                    <input
+                      name="standardFlow"
+                      type="checkbox"
+                      role="switch"
+                      checked
+                    />
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                  <label class="switch">
+                    <span>
+                      Implicit flow
+                      <small>Implicit grant</small>
+                    </span>
+                    <input name="implicitFlow" type="checkbox" role="switch" />
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                  <label class="switch">
+                    <span>
+                      Direct access grants
+                      <small>Resource owner password grant</small>
+                    </span>
+                    <input
+                      name="directAccessGrants"
+                      type="checkbox"
+                      role="switch"
+                    />
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                  <label class="switch">
+                    <span>
+                      Service accounts
+                      <small>
+                        Client credentials grant · confidential clients only
+                      </small>
+                    </span>
+                    <input
+                      name="serviceAccounts"
+                      type="checkbox"
+                      role="switch"
+                    />
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                </div>
+              </div>
+              <div id="saml-fields" hidden>
+                <label>
+                  Assertion consumer service (ACS) URL *
+                  <input
+                    name="acs"
+                    type="url"
+                    placeholder="https://app.example.com/saml/acs"
+                  />
+                </label>
+                <label>
+                  Name ID format *
+                  <select name="nameId">
+                    <option value="username">Username</option>
+                    <option value="email">Email</option>
+                    <option value="persistent">Persistent</option>
+                    <option value="transient">Transient</option>
+                  </select>
+                </label>
+                <div class="callout">
+                  Responses and assertions are signed using RSA-SHA256. POST
+                  binding is enabled.
+                </div>
+                <p class="hint">Certificate setup is deferred.</p>
+              </div>
+              <label id="redirect-label">
+                <span>Valid redirect URLs *</span>
+                <textarea
+                  name="redirects"
+                  rows="3"
+                  placeholder="https://app.example.com/auth/callback"
+                  required
+                ></textarea>
+                <small>
+                  One exact URL per line. Wildcards are not accepted.
+                </small>
+              </label>
+              <label id="origins-label">
+                Web origins
+                <textarea
+                  name="origins"
+                  rows="2"
+                  placeholder="https://app.example.com"
+                ></textarea>
+                <small>Optional. One origin per line, without a path.</small>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>Predefined client scopes</legend>
+              <p class="hint">
+                Choose existing scopes. Required assignments are fixed by
+                configuration.
+              </p>
+              <div id="scope-options"></div>
+              <p class="hint">
+                Include every scope assignment you want to retain; the generated
+                list is authoritative.
+              </p>
+            </fieldset>
+            <button class="primary" type="submit">Validate & generate</button>
+            <span class="local-note">Processed in your browser</span>
+          </form>
+        </section>
+        <aside>
+          <section class="review">
+            <div class="section-top">
+              <h2>Review & export</h2>
+              <span id="status" class="pill">Draft</span>
+            </div>
+            <p class="hint">
+              Generate a validated configuration to add to your GitLab
+              repository.
+            </p>
+            <div id="validation" aria-live="polite">
+              <div class="empty-icon">{ }</div>
+              <h3>Your configuration starts here</h3>
+              <p>Complete the required fields, then validate your request.</p>
+            </div>
+            <div id="outputs" hidden>
+              <div class="tabs" role="group" aria-label="Output file">
+                <button id="tf-tab" class="active">Terraform</button>
+                <button id="mr-tab">Merge request</button>
+              </div>
+              <div class="file-bar">
+                <span id="filename">client.tf</span>
+                <button id="copy">Copy</button>
+              </div>
+              <pre><code id="code"></code></pre>
+              <button id="download" class="primary full">
+                Download .tf file
+              </button>
+              <p class="hint">
+                Add this file to the selected instance’s Terraform root. Run
+                your pipeline and review the plan before merging.
+              </p>
+            </div>
+          </section>
+          <section class="workflow">
+            <p class="eyebrow">YOUR EXISTING WORKFLOW</p>
+            <ol>
+              <li>
+                <b>Describe & validate</b>
+                <span>Required details and protocol checks</span>
+              </li>
+              <li>
+                <b>Add to GitLab</b>
+                <span>Copy code or download a Terraform file</span>
+              </li>
+              <li>
+                <b>Review & merge</b>
+                <span>Your pipeline remains the final check</span>
+              </li>
+            </ol>
+            <p>
+              No Keycloak credentials or GitLab tokens needed. This app
+              generates files; it does not apply changes.
+            </p>
+          </section>
+        </aside>
+      </div>
+      <footer>
+        Keycloak Request Studio
+        <span>OIDC & SAML client requests</span>
+      </footer>
+    </main>
+    <dialog id="config-dialog">
+      <div class="section-top">
+        <h2>Instance settings</h2>
+        <button id="close-settings" aria-label="Close settings">Close</button>
+      </div>
+      <p>
+        Define instance names, existing Terraform provider aliases, fixed realm
+        IDs, and localhost policy. Edit config.yaml for shared defaults. Changes
+        here are saved only in this browser.
+      </p>
+      <label>
+        Configuration (YAML)
+        <textarea id="config-editor" rows="15" spellcheck="false"></textarea>
+      </label>
+      <p id="config-error" role="alert"></p>
+      <button id="save-settings" class="primary">Save configuration</button>
+      <button id="reset-settings">Use shared configuration</button>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

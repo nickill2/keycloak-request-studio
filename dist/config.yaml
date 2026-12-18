@@ -1,0 +1,87 @@
+# Shared application configuration. All scopes must already exist in each realm.
+# These environments and scope names are examples; replace with your own.
+application:
+  title: Keycloak Request Studio
+  description: Describe your application. Validate the details. Take Terraform to review.
+# Application name and client ID are always required. Realm IDs are fixed per instance.
+# The remaining application details can be made optional by removing them here.
+policy:
+  requiredFields:
+    - name
+    - clientId
+    - owner
+    - description
+  oidcPkce: S256
+  oidcDefaults:
+    standardFlow: true
+    implicitFlow: false
+    directAccessGrants: false
+    serviceAccounts: false
+  samlSignDocuments: true
+  samlSignAssertions: true
+# Each instance points at an existing Terraform provider alias and a fixed realm ID.
+# No network connection is made to any of these Keycloak instances.
+instances:
+  - id: development
+    name: Development · example
+    description: Development and integration testing. Localhost callbacks are permitted.
+    providerAlias: development
+    realmId: applications
+    allowLocalhost: true
+    # Scopes already exist in Keycloak. This app generates assignments only.
+    # assignment: default | optional | none
+    # required: true locks the configured assignment in the request form.
+    scopes:
+      oidc:
+        - name: profile
+          assignment: default
+          required: true
+        - name: email
+          assignment: default
+          required: true
+        - name: roles
+          assignment: default
+          required: true
+        - name: web-origins
+          assignment: default
+          required: true
+        - name: acr
+          assignment: default
+          required: true
+        - name: basic
+          assignment: default
+          required: true
+        - name: offline_access
+          assignment: optional
+          required: false
+      saml: []
+  - id: production
+    name: Production · example
+    description: Live application integrations. HTTPS callbacks are required.
+    providerAlias: production
+    realmId: applications
+    allowLocalhost: false
+    scopes:
+      oidc:
+        - name: profile
+          assignment: default
+          required: true
+        - name: email
+          assignment: default
+          required: true
+        - name: roles
+          assignment: default
+          required: true
+        - name: web-origins
+          assignment: default
+          required: true
+        - name: acr
+          assignment: default
+          required: true
+        - name: basic
+          assignment: default
+          required: true
+        - name: offline_access
+          assignment: none
+          required: false
+      saml: []

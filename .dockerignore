@@ -1,0 +1,6 @@
+# Only these files are needed in the image build context.
+*
+!Dockerfile
+!nginx.conf
+!dist/
+!dist/**
