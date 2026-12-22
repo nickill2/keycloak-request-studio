@@ -246,10 +246,42 @@ function audienceMapperSettings(config) {
   };
 }
 
+// Legacy flat files remain readable as a single domain while configuration migrates.
+export function configuredDomains(config) {
+  if (Array.isArray(config?.domains)) {
+    return config.domains;
+  }
+  if (config?.domains === undefined && Array.isArray(config?.instances)) {
+    return [
+      { id: "default", name: "Default domain", instances: config.instances },
+    ];
+  }
+  return [];
+}
+
+function findDomain(request, config) {
+  const domainId =
+    request.domain ?? (config.domains === undefined ? "default" : undefined);
+  return configuredDomains(config).find((domain) => domain.id === domainId);
+}
+
+// Instance IDs need only be unique inside their domain (e.g. each has production).
+export function findInstance(request, config) {
+  return findDomain(request, config)?.instances.find(
+    (instance) => instance.id === request.instance,
+  );
+}
+
 // Check administrator configuration before using it to build the form.
 export function validateConfig(config) {
-  if (!Array.isArray(config?.instances) || !config.instances.length) {
-    throw Error("Add at least one instance.");
+  const domains = configuredDomains(config);
+  if (!domains.length) {
+    throw Error("Add at least one domain containing instances.");
+  }
+  if (config.domains !== undefined && config.instances !== undefined) {
+    throw Error(
+      "Use domains with nested instances; do not also define top-level instances.",
+    );
   }
   if (
     config.groupMapper !== undefined &&
@@ -320,7 +352,6 @@ export function validateConfig(config) {
       throw Error(setting + " must be a boolean.");
     }
   }
-  const ids = new Set();
   for (const field of oidcBooleanFields) {
     if (
       config.policy?.oidcDefaults?.[field] !== undefined &&
@@ -329,40 +360,68 @@ export function validateConfig(config) {
       throw Error(`OIDC default ${field} must be a boolean.`);
     }
   }
-  for (const instance of config.instances) {
-    if (!/^[a-z][a-z0-9_-]*$/.test(instance.id) || ids.has(instance.id)) {
-      throw Error("Instance IDs must be unique lowercase identifiers.");
-    }
-    ids.add(instance.id);
-    for (const protocol of ["oidc", "saml"]) {
-      const scopes = instance.scopes?.[protocol] || [];
-      if (
-        !Array.isArray(scopes) ||
-        scopes.some(
-          (scope) =>
-            typeof scope.name !== "string" ||
-            !scope.name.trim() ||
-            !["default", "optional", "none"].includes(scope.assignment) ||
-            typeof scope.required !== "boolean" ||
-            (scope.required && scope.assignment === "none"),
-        ) ||
-        new Set(scopes.map((scope) => scope.name)).size !== scopes.length
-      ) {
-        throw Error(
-          "Scopes need unique names, an assignment (default, optional, none), and a required boolean.",
-        );
-      }
-    }
+  const domainIds = new Set();
+  for (const domain of domains) {
     if (
-      !instance.name ||
-      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(instance.providerAlias) ||
-      typeof instance.realmId !== "string" ||
-      !instance.realmId.trim() ||
-      typeof instance.allowLocalhost !== "boolean"
+      !domain ||
+      typeof domain.id !== "string" ||
+      !/^[a-z][a-z0-9_-]*$/.test(domain.id) ||
+      domainIds.has(domain.id) ||
+      typeof domain.name !== "string" ||
+      !domain.name.trim() ||
+      (domain.description !== undefined &&
+        typeof domain.description !== "string") ||
+      !Array.isArray(domain.instances) ||
+      !domain.instances.length
     ) {
       throw Error(
-        "Each instance needs a name, valid provider alias, realmId, and allowLocalhost boolean.",
+        "Domains need a unique lowercase ID, name, optional description, and at least one instance.",
       );
+    }
+    domainIds.add(domain.id);
+    const instanceIds = new Set();
+    for (const instance of domain.instances) {
+      if (
+        !instance ||
+        typeof instance.id !== "string" ||
+        !/^[a-z][a-z0-9_-]*$/.test(instance.id) ||
+        instanceIds.has(instance.id)
+      ) {
+        throw Error(
+          "Instance IDs must be unique lowercase identifiers within their domain.",
+        );
+      }
+      instanceIds.add(instance.id);
+      for (const protocol of ["oidc", "saml"]) {
+        const scopes = instance.scopes?.[protocol] || [];
+        if (
+          !Array.isArray(scopes) ||
+          scopes.some(
+            (scope) =>
+              typeof scope.name !== "string" ||
+              !scope.name.trim() ||
+              !["default", "optional", "none"].includes(scope.assignment) ||
+              typeof scope.required !== "boolean" ||
+              (scope.required && scope.assignment === "none"),
+          ) ||
+          new Set(scopes.map((scope) => scope.name)).size !== scopes.length
+        ) {
+          throw Error(
+            "Scopes need unique names, an assignment (default, optional, none), and a required boolean.",
+          );
+        }
+      }
+      if (
+        !instance.name ||
+        !/^[A-Za-z_][A-Za-z0-9_]*$/.test(instance.providerAlias) ||
+        typeof instance.realmId !== "string" ||
+        !instance.realmId.trim() ||
+        typeof instance.allowLocalhost !== "boolean"
+      ) {
+        throw Error(
+          "Each instance needs a name, valid provider alias, realmId, and allowLocalhost boolean.",
+        );
+      }
     }
   }
   return config;
@@ -415,9 +474,11 @@ export function validate(request, config) {
   ) {
     errors.groupMapper = "Choose on or off for the group mapper.";
   }
-  const instance = config.instances.find(
-    (instance) => instance.id === request.instance,
-  );
+  const domain = findDomain(request, config);
+  const instance = findInstance(request, config);
+  if (!domain) {
+    errors.domain = "Choose a configured domain.";
+  }
   if (!instance) {
     errors.instance = "Choose a configured instance.";
   }
@@ -524,9 +585,7 @@ export function generate(request, config) {
   if (Object.keys(validate(request, config)).length) {
     throw Error("Resolve validation errors before generating.");
   }
-  const instance = config.instances.find(
-      (instance) => instance.id === request.instance,
-    ),
+  const instance = findInstance(request, config),
     resourceType =
       request.protocol === "oidc"
         ? "keycloak_openid_client"
@@ -571,23 +630,47 @@ export function generate(request, config) {
     "}",
   );
   if ((instance.scopes?.[request.protocol] || []).length) {
-    terraformLines.push(
-      "",
-      "# Assign existing scopes; this list manages the complete set for this client.",
-      `resource "keycloak_client_scope_assignments" "${applicationSlug(request.name)}_${request.protocol}_scopes" {`,
-      `  provider = keycloak.${instance.providerAlias}`,
-      `  realm_id = ${hcl(instance.realmId)}`,
-      `  client_id = ${resourceType}.${resourceName(request)}.id`,
-    );
-    for (const mode of ["default", "optional"]) {
-      terraformLines.push(
-        `  ${mode}_scopes = [${Object.entries(request.scopes || {})
+    if (request.protocol === "oidc") {
+      // Default and optional scope resources each accept only their own list.
+      // Emit both, including empty lists, to preserve complete-set management.
+      for (const mode of ["default", "optional"]) {
+        const scopeNames = Object.entries(request.scopes || {})
           .filter(([, assignment]) => assignment === mode)
-          .map(([name]) => hcl(name))
-          .join(", ")}]`,
+          .map(([name]) => hcl(name));
+        const scopeResourceName =
+          mode === "default"
+            ? `${applicationSlug(request.name)}_oidc_scopes`
+            : `${applicationSlug(request.name)}_oidc_optional_scopes`;
+        terraformLines.push(
+          "",
+          `# Assign existing ${mode} scopes for this client.`,
+          `resource "keycloak_openid_client_${mode}_scopes" "${scopeResourceName}" {`,
+          `  provider = keycloak.${instance.providerAlias}`,
+          `  realm_id = ${hcl(instance.realmId)}`,
+          `  client_id = ${resourceType}.${resourceName(request)}.id`,
+          `  ${mode}_scopes = [${scopeNames.join(", ")}]`,
+          "}",
+        );
+      }
+    } else {
+      terraformLines.push(
+        "",
+        "# Assign existing scopes; this list manages the complete set for this client.",
+        `resource "keycloak_client_scope_assignments" "${applicationSlug(request.name)}_${request.protocol}_scopes" {`,
+        `  provider = keycloak.${instance.providerAlias}`,
+        `  realm_id = ${hcl(instance.realmId)}`,
+        `  client_id = ${resourceType}.${resourceName(request)}.id`,
       );
+      for (const mode of ["default", "optional"]) {
+        terraformLines.push(
+          `  ${mode}_scopes = [${Object.entries(request.scopes || {})
+            .filter(([, assignment]) => assignment === mode)
+            .map(([name]) => hcl(name))
+            .join(", ")}]`,
+        );
+      }
+      terraformLines.push("}");
     }
-    terraformLines.push("}");
   }
   if (request.groupMapper === true) {
     const mapper = groupMapperSettings(config);
@@ -634,14 +717,13 @@ export function generate(request, config) {
   return terraformLines.join("\n") + "\n";
 }
 export function mergeRequest(request, config) {
-  const instance = config.instances.find(
-    (instance) => instance.id === request.instance,
-  );
+  const instance = findInstance(request, config);
+  const domain = findDomain(request, config);
   const cleanText = (value) =>
     String(value)
       .replace(/[\r\n`<>]/g, " ")
       .trim();
-  return `Add ${request.protocol.toUpperCase()} client: ${cleanText(request.name)}\n\nInstance: ${cleanText(instance.name)}\nRealm: ${cleanText(instance.realmId)}\nClient / entity ID: ${cleanText(request.clientId)}\nOwner: ${cleanText(request.owner)}\n\nPurpose\n${cleanText(request.description)}\n\nReview checklist\n- [ ] Confirm instance, realm, and existing provider alias\n- [ ] Check client ID is unique in this realm\n- [ ] Review callback URLs and protocol settings with application owner\n- [ ] Run terraform fmt, validate, and review the GitLab pipeline plan\n- [ ] Obtain required approvals before merge\n`;
+  return `Add ${request.protocol.toUpperCase()} client: ${cleanText(request.name)}\n\nDomain: ${cleanText(domain.name)}\nInstance: ${cleanText(instance.name)}\nRealm: ${cleanText(instance.realmId)}\nClient / entity ID: ${cleanText(request.clientId)}\nOwner: ${cleanText(request.owner)}\n\nPurpose\n${cleanText(request.description)}\n\nReview checklist\n- [ ] Confirm domain, instance, realm, and existing provider alias\n- [ ] Check client ID is unique in this realm\n- [ ] Review callback URLs and protocol settings with application owner\n- [ ] Run terraform fmt, validate, and review the GitLab pipeline plan\n- [ ] Obtain required approvals before merge\n`;
 }
 
 // The only network operation reads the YAML beside this script on our own host.
@@ -682,12 +764,8 @@ async function initializeApplication() {
       ...options.map(([value, label]) => new Option(label, value)),
     );
   }
-  function renderInstances() {
-    selectOptions(queryElement("#instance"), [
-      ["", "Select an instance"],
-      ...config.instances.map((instance) => [instance.id, instance.name]),
-    ]);
-    renderRealm();
+  function renderConfiguration() {
+    renderDomains();
     applyOidcDefaults();
     form.elements.groupMapper.checked =
       groupMapperSettings(config).enabledByDefault;
@@ -720,9 +798,34 @@ async function initializeApplication() {
     queryElement("#saml-fields .callout").textContent =
       `Response signing: ${(config.policy?.samlSignDocuments ?? true) ? "enabled" : "disabled"}. Assertion signing: ${(config.policy?.samlSignAssertions ?? true) ? "enabled" : "disabled"}. POST binding is enabled.`;
   }
+  function renderDomains() {
+    selectOptions(form.elements.domain, [
+      ["", "Select a domain"],
+      ...configuredDomains(config).map((domain) => [domain.id, domain.name]),
+    ]);
+    renderInstances();
+  }
+  function renderInstances() {
+    const domain = findDomain({ domain: form.elements.domain.value }, config);
+    selectOptions(form.elements.instance, [
+      ["", domain ? "Select an instance" : "Select a domain first"],
+      ...(domain?.instances || []).map((instance) => [
+        instance.id,
+        instance.name,
+      ]),
+    ]);
+    form.elements.instance.disabled = !domain;
+    queryElement("#domain-description").textContent =
+      domain?.description || "Choose the domain that owns this application.";
+    renderRealm();
+  }
   function renderRealm() {
-    const instance = config.instances.find(
-      (instance) => instance.id === queryElement("#instance").value,
+    const instance = findInstance(
+      {
+        domain: form.elements.domain.value,
+        instance: form.elements.instance.value,
+      },
+      config,
     );
     queryElement("#realm").value = instance?.realmId || "";
   }
@@ -886,6 +989,10 @@ async function initializeApplication() {
   });
   form.addEventListener("input", () => updatePreview());
   form.addEventListener("change", (event) => {
+    if (event.target.name === "domain") {
+      renderInstances();
+      renderScopes();
+    }
     if (event.target.name === "instance") {
       renderRealm();
       renderScopes();
@@ -935,7 +1042,12 @@ async function initializeApplication() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   queryElement("#example").onclick = () => {
-    const instance = config.instances[0];
+    const domain =
+      findDomain({ domain: form.elements.domain.value }, config) ||
+      configuredDomains(config)[0];
+    const instance = domain.instances[0];
+    form.elements.domain.value = domain.id;
+    renderInstances();
     queryElement("#instance").value = instance.id;
     renderRealm();
     const example = {
@@ -984,7 +1096,7 @@ async function initializeApplication() {
         queryElement("#config-editor").value,
       );
       config = next;
-      renderInstances();
+      renderConfiguration();
       renderScopes();
       updatePreview();
       queryElement("#config-dialog").close();
@@ -997,21 +1109,25 @@ async function initializeApplication() {
     // Remove the override so future reloads pick up changes to config.yaml.
     localStorage.removeItem("keycloak-yaml-config");
     config = defaultConfig;
-    renderInstances();
+    renderConfiguration();
     renderScopes();
     updatePreview();
     queryElement("#config-dialog").close();
     showNotification("Using shared config.yaml. Browser overrides removed.");
   };
-  renderInstances();
+  renderConfiguration();
   renderScopes();
   syncForm();
 
   function renderScopes() {
     const container = queryElement("#scope-options");
     container.replaceChildren();
-    const instance = config.instances.find(
-      (instance) => instance.id === queryElement("#instance").value,
+    const instance = findInstance(
+      {
+        domain: form.elements.domain.value,
+        instance: form.elements.instance.value,
+      },
+      config,
     );
     queryElement("#instance-description").textContent =
       instance?.description || "Select a configured environment.";
@@ -1044,14 +1160,50 @@ async function initializeApplication() {
   }
 }
 
+// Theme preference is independent of the application configuration and form data.
+// Dark is the HTML/CSS default, including before JavaScript finishes loading.
+function initializeTheme() {
+  const storageKey = "keycloak-theme";
+  const toggle = document.querySelector("#theme-toggle");
+
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const isDark = theme === "dark";
+    toggle.textContent = `Dark mode: ${isDark ? "On" : "Off"}`;
+    toggle.setAttribute("aria-pressed", String(isDark));
+  }
+
+  let theme = "dark";
+  try {
+    if (localStorage.getItem(storageKey) === "light") {
+      theme = "light";
+    }
+  } catch {
+    // Browsers that block storage can still change theme for the current page.
+  }
+  applyTheme(theme);
+
+  toggle.addEventListener("click", () => {
+    const nextTheme =
+      document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(nextTheme);
+    try {
+      localStorage.setItem(storageKey, nextTheme);
+    } catch {
+      // Theme switching remains usable without persistent browser storage.
+    }
+  });
+}
+
 if (typeof document !== "undefined") {
+  initializeTheme();
   initializeApplication().catch((error) => {
     const validationPanel = document.querySelector("#validation");
     validationPanel.className = "errors";
     validationPanel.textContent = `The application could not start. Check config.yaml and reload. ${error.message}`;
     document.querySelector("#status").textContent = "Configuration error";
     document
-      .querySelectorAll("button, input, select, textarea")
+      .querySelectorAll("button:not(#theme-toggle), input, select, textarea")
       .forEach((control) => {
         control.disabled = true;
       });

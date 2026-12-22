@@ -33,69 +33,142 @@ policy:
     serviceAccounts: false
   samlSignDocuments: true
   samlSignAssertions: true
-# Each instance points at an existing Terraform provider alias and a fixed realm ID.
-# No network connection is made to any of these Keycloak instances.
-instances:
-  - id: development
-    name: Development · example
-    description: Development and integration testing. Localhost callbacks are permitted.
-    providerAlias: development
-    realmId: applications
-    allowLocalhost: true
-    # Scopes already exist in Keycloak. This app generates assignments only.
-    # assignment: default | optional | none
-    # required: true locks the configured assignment in the request form.
-    scopes:
-      oidc:
-        - name: profile
-          assignment: default
-          required: true
-        - name: email
-          assignment: default
-          required: true
-        - name: roles
-          assignment: default
-          required: true
-        - name: web-origins
-          assignment: default
-          required: true
-        - name: acr
-          assignment: default
-          required: true
-        - name: basic
-          assignment: default
-          required: true
-        - name: offline_access
-          assignment: optional
-          required: false
-      saml: []
-  - id: production
-    name: Production · example
-    description: Live application integrations. HTTPS callbacks are required.
-    providerAlias: production
-    realmId: applications
-    allowLocalhost: false
-    scopes:
-      oidc:
-        - name: profile
-          assignment: default
-          required: true
-        - name: email
-          assignment: default
-          required: true
-        - name: roles
-          assignment: default
-          required: true
-        - name: web-origins
-          assignment: default
-          required: true
-        - name: acr
-          assignment: default
-          required: true
-        - name: basic
-          assignment: default
-          required: true
-        - name: offline_access
-          assignment: none
-          required: false
-      saml: []
+# Domains contain their own independent instance catalogs.
+# IDs are stable identifiers; names are the labels shown in the form.
+# Instance IDs may be reused in different domains.
+domains:
+  - id: primary
+    name: Primary domain · example.com
+    description: Applications in the primary domain.
+    instances:
+      - id: development
+        name: Development · example
+        description: Development and integration testing. Localhost callbacks are permitted.
+        providerAlias: development
+        realmId: applications
+        allowLocalhost: true
+        # Scopes already exist in Keycloak. This app generates assignments only.
+        # assignment: default | optional | none
+        # required: true locks the configured assignment in the request form.
+        scopes:
+          oidc:
+            - name: profile
+              assignment: default
+              required: true
+            - name: email
+              assignment: default
+              required: true
+            - name: roles
+              assignment: default
+              required: true
+            - name: web-origins
+              assignment: default
+              required: true
+            - name: acr
+              assignment: default
+              required: true
+            - name: basic
+              assignment: default
+              required: true
+            - name: offline_access
+              assignment: optional
+              required: false
+          saml: []
+      - id: production
+        name: Production · example
+        description: Live application integrations. HTTPS callbacks are required.
+        providerAlias: production
+        realmId: applications
+        allowLocalhost: false
+        scopes:
+          oidc:
+            - name: profile
+              assignment: default
+              required: true
+            - name: email
+              assignment: default
+              required: true
+            - name: roles
+              assignment: default
+              required: true
+            - name: web-origins
+              assignment: default
+              required: true
+            - name: acr
+              assignment: default
+              required: true
+            - name: basic
+              assignment: default
+              required: true
+            - name: offline_access
+              assignment: none
+              required: false
+          saml: []
+
+  - id: secondary
+    name: Secondary domain · example.net
+    description: Applications in the secondary domain.
+    instances:
+      - id: development
+        name: Development · example
+        description: Development and integration testing. Localhost callbacks are permitted.
+        providerAlias: secondary_development
+        realmId: secondary_applications
+        allowLocalhost: true
+        # Scopes already exist in Keycloak. This app generates assignments only.
+        # assignment: default | optional | none
+        # required: true locks the configured assignment in the request form.
+        scopes:
+          oidc:
+            - name: profile
+              assignment: default
+              required: true
+            - name: email
+              assignment: default
+              required: true
+            - name: roles
+              assignment: default
+              required: true
+            - name: web-origins
+              assignment: default
+              required: true
+            - name: acr
+              assignment: default
+              required: true
+            - name: basic
+              assignment: default
+              required: true
+            - name: offline_access
+              assignment: optional
+              required: false
+          saml: []
+      - id: production
+        name: Production · example
+        description: Live application integrations. HTTPS callbacks are required.
+        providerAlias: secondary_production
+        realmId: secondary_applications
+        allowLocalhost: false
+        scopes:
+          oidc:
+            - name: profile
+              assignment: default
+              required: true
+            - name: email
+              assignment: default
+              required: true
+            - name: roles
+              assignment: default
+              required: true
+            - name: web-origins
+              assignment: default
+              required: true
+            - name: acr
+              assignment: default
+              required: true
+            - name: basic
+              assignment: default
+              required: true
+            - name: offline_access
+              assignment: none
+              required: false
+          saml: []

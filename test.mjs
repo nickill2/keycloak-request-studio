@@ -10,6 +10,9 @@ import {
   toYaml,
   resourceName,
   applicationSlug,
+  findInstance,
+  configuredDomains,
+  mergeRequest,
 } from "./dist/app.js";
 const config = {
   instances: [
@@ -166,8 +169,10 @@ test("actual YAML configuration is valid", () => {
       readFileSync(new URL("./dist/config.yaml", import.meta.url), "utf8"),
     ),
   );
-  assert.equal(config.instances.length, 2);
-  assert.ok(config.instances[0].scopes.oidc.length);
+  assert.equal(config.domains.length, 2);
+  assert.equal(config.domains[0].instances.length, 2);
+  assert.ok(config.domains[0].instances[0].scopes.oidc.length);
+  assert.deepEqual(parseYaml(toYaml(config)), config);
 });
 
 test("application file header, resource names, and scope references stay consistent", () => {
@@ -279,7 +284,7 @@ test("group mapper is optional and is appended after scope assignments", () => {
   );
   assert.ok(
     mapperStart >
-      terraform.indexOf('resource "keycloak_client_scope_assignments"'),
+      terraform.indexOf('resource "keycloak_openid_client_optional_scopes"'),
   );
   assert.equal(
     terraform.slice(mapperStart),
@@ -478,4 +483,213 @@ test("audience YAML settings validate and control resource naming", () => {
   ]) {
     assert.throws(() => validateConfig({ ...config, audienceMapper }));
   }
+});
+
+const domainConfig = {
+  domains: [
+    {
+      id: "primary",
+      name: "Primary domain",
+      instances: [
+        {
+          ...config.instances[0],
+          scopes: {
+            oidc: [{ name: "profile", assignment: "default", required: true }],
+          },
+        },
+      ],
+    },
+    {
+      id: "secondary",
+      name: "Secondary domain",
+      instances: [
+        {
+          ...config.instances[0],
+          providerAlias: "secondary_prod",
+          realmId: "secondary_apps",
+          scopes: {
+            oidc: [{ name: "teams", assignment: "default", required: true }],
+          },
+        },
+        {
+          ...config.instances[0],
+          id: "testing",
+          providerAlias: "secondary_test",
+        },
+      ],
+    },
+  ],
+};
+
+test("domain-scoped lookup permits repeated instance IDs without mixing configuration", () => {
+  assert.equal(validateConfig(domainConfig), domainConfig);
+  const selected = {
+    ...request,
+    domain: "secondary",
+    scopes: { teams: "default" },
+    groupMapper: true,
+    customAudienceEnabled: true,
+    customAudience: "api",
+  };
+  assert.deepEqual(validate(selected, domainConfig), {});
+  assert.equal(
+    findInstance(selected, domainConfig).providerAlias,
+    "secondary_prod",
+  );
+  const terraform = generate(selected, domainConfig);
+  assert.equal(
+    (terraform.match(/provider = keycloak.secondary_prod/g) || []).length,
+    5,
+  );
+  assert.equal(
+    (terraform.match(/realm_id = "secondary_apps"/g) || []).length,
+    5,
+  );
+  assert.doesNotMatch(terraform, /keycloak.prod|realm_id = "apps"/);
+  assert.match(terraform, /default_scopes = \["teams"\]/);
+  assert.match(
+    mergeRequest(selected, domainConfig),
+    /Domain: Secondary domain/,
+  );
+});
+
+test("requests require a configured domain and an instance belonging to it", () => {
+  assert.ok(validate({ ...request }, domainConfig).domain);
+  assert.ok(validate({ ...request, domain: "unknown" }, domainConfig).domain);
+  const wrongDomain = {
+    ...request,
+    domain: "primary",
+    instance: "testing",
+    scopes: {},
+  };
+  assert.equal(findInstance(wrongDomain, domainConfig), undefined);
+  assert.ok(validate(wrongDomain, domainConfig).instance);
+  assert.throws(() => generate(wrongDomain, domainConfig));
+  assert.ok(
+    validate(
+      { ...request, domain: "secondary", scopes: { profile: "default" } },
+      domainConfig,
+    ).scopes,
+  );
+});
+
+test("domain catalogs reject duplicate domains, duplicate local instance IDs, and empty domains", () => {
+  for (const domains of [
+    [],
+    [domainConfig.domains[0], domainConfig.domains[0]],
+    [{ ...domainConfig.domains[0], instances: [] }],
+    [
+      {
+        ...domainConfig.domains[0],
+        instances: [config.instances[0], config.instances[0]],
+      },
+    ],
+    [{ ...domainConfig.domains[0], name: "" }],
+  ]) {
+    assert.throws(() => validateConfig({ domains }));
+  }
+  assert.throws(() =>
+    validateConfig({
+      domains: domainConfig.domains,
+      instances: config.instances,
+    }),
+  );
+});
+
+test("legacy flat instance configuration remains usable as one default domain", () => {
+  assert.equal(configuredDomains(config)[0].id, "default");
+  assert.equal(findInstance(request, config), config.instances[0]);
+  assert.deepEqual(validate({ ...request, domain: "default" }, config), {});
+});
+
+test("OIDC default and optional scopes use separate resource types and lists", () => {
+  const scopeConfig = {
+    instances: [
+      {
+        ...config.instances[0],
+        scopes: {
+          oidc: [
+            { name: "profile", assignment: "default", required: true },
+            { name: "offline_access", assignment: "optional", required: false },
+          ],
+        },
+      },
+    ],
+  };
+  const terraform = generate(
+    {
+      ...request,
+      scopes: {
+        profile: "default",
+        offline_access: "optional",
+      },
+    },
+    scopeConfig,
+  );
+  const defaults = terraform.match(
+    /resource "keycloak_openid_client_default_scopes" "portal_oidc_scopes" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  const optional = terraform.match(
+    /resource "keycloak_openid_client_optional_scopes" "portal_oidc_optional_scopes" \{([\s\S]*?)\n\}/,
+  )?.[1];
+  assert.ok(defaults);
+  assert.ok(optional);
+  assert.match(defaults, /default_scopes = \["profile"\]/);
+  assert.doesNotMatch(defaults, /optional_scopes|offline_access/);
+  assert.match(optional, /optional_scopes = \["offline_access"\]/);
+  assert.doesNotMatch(optional, /default_scopes|profile/);
+  for (const block of [defaults, optional]) {
+    assert.match(block, /provider = keycloak.prod/);
+    assert.match(block, /realm_id = "apps"/);
+    assert.match(
+      block,
+      /client_id = keycloak_openid_client.portal_oidc_client.id/,
+    );
+  }
+  assert.doesNotMatch(terraform, /keycloak_client_scope_assignments/);
+  const noOptional = generate(
+    { ...request, scopes: { profile: "default", offline_access: "none" } },
+    scopeConfig,
+  );
+  assert.match(noOptional, /optional_scopes = \[\]/);
+  assert.doesNotMatch(
+    generate(request, config),
+    /resource "keycloak_openid_client_(default|optional)_scopes"/,
+  );
+});
+
+test("SAML scope assignments retain the SAML client reference", () => {
+  const scopeConfig = {
+    instances: [
+      {
+        ...config.instances[0],
+        scopes: {
+          saml: [{ name: "employee", assignment: "default", required: true }],
+        },
+      },
+    ],
+  };
+  const terraform = generate(
+    {
+      ...request,
+      protocol: "saml",
+      acs: request.redirects,
+      nameId: "email",
+      scopes: { employee: "default" },
+    },
+    scopeConfig,
+  );
+  assert.match(
+    terraform,
+    /resource "keycloak_client_scope_assignments" "portal_saml_scopes"/,
+  );
+  assert.match(
+    terraform,
+    /client_id = keycloak_saml_client.portal_saml_client.id/,
+  );
+  assert.match(terraform, /default_scopes = \["employee"\]/);
+  assert.doesNotMatch(
+    terraform,
+    /keycloak_openid_client_(default|optional)_scopes/,
+  );
 });

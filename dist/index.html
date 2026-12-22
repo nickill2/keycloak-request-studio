@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <!-- All assets are local. This also applies when another static server is used. -->
@@ -18,7 +18,12 @@
         Request Studio
         <span class="brand-sub">/ Keycloak</span>
       </a>
-      <button id="settings">Instance settings</button>
+      <div class="header-actions">
+        <button id="theme-toggle" type="button" aria-pressed="true">
+          Dark mode: On
+        </button>
+        <button id="settings">Instance settings</button>
+      </div>
     </header>
     <main>
       <div class="intro">
@@ -55,6 +60,13 @@
           <form id="request" novalidate>
             <fieldset>
               <legend>Deployment target</legend>
+              <label>
+                Domain *
+                <select name="domain" id="domain"></select>
+              </label>
+              <p id="domain-description" class="hint">
+                Choose the domain that owns this application.
+              </p>
               <p class="hint">
                 <span id="instance-description">
                   Select a configured environment.
@@ -356,9 +368,9 @@
         <button id="close-settings" aria-label="Close settings">Close</button>
       </div>
       <p>
-        Define instance names, existing Terraform provider aliases, fixed realm
-        IDs, and localhost policy. Edit config.yaml for shared defaults. Changes
-        here are saved only in this browser.
+        Define domains and their instances, existing Terraform provider aliases,
+        fixed realm IDs, and localhost policy. Edit config.yaml for shared
+        defaults. Changes here are saved only in this browser.
       </p>
       <label>
         Configuration (YAML)
