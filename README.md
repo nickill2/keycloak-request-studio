@@ -74,8 +74,8 @@ Edit `dist/config.yaml` for shared changes:
 - `groupMapper`: initial switch state, generated name suffix, source user attribute, target claim name, and SAML attribute name format.
 - `audienceMapper`: initial OIDC custom audience switch state, generated name suffix, and default audience value. A blank default lets the user enter it.
 - `policy`: required application fields, OIDC PKCE method, initial OIDC switch values (`oidcDefaults`), and SAML signing options.
-- `domains`: stable ID, display name, optional description, and that domain's `instances` list. Each instance has its own ID, display name, description, existing provider alias, fixed `realmId`, and localhost policy.
-- `scopes.oidc` and `scopes.saml` within each instance: existing scope name, assignment (`default`, `optional`, or `none`), and a `required` boolean. Required assignments cannot be changed in the request form.
+- `domains`: stable ID, display name, optional description, and that domain's `instances` list. Each instance has its own ID, display name, description, fixed Terraform `realmId` reference, and localhost policy.
+- `scopes.oidc` and `scopes.saml` within each instance: existing scope name, `enabledByDefault` boolean (initial on/off state), and `required` boolean. Required scopes start on and cannot be switched off. Every enabled scope is attached as a default scope; there is no optional-scope assignment category.
 
 Replace example domains, environments, and scope names with approved values. Users select a domain first, then one of its instances. Changing the domain clears the instance and scope selections. Instance IDs need only be unique within their own domain, so every domain can have an instance named `production`. Each instance has one fixed realm ID; use separate instance entries for different realms or scope catalogs. Application name and client ID are always required. Application names are limited to 30 characters. Redirect URLs are required for SAML and for OIDC clients with standard or implicit flow enabled.
 
@@ -89,8 +89,7 @@ domains:
     instances:
       - id: production
         name: Production
-        providerAlias: corporate_production
-        realmId: corporate_apps
+        realmId: keycloak_realm.corporate_apps.id
         allowLocalhost: false
         scopes:
           oidc: []
@@ -100,15 +99,32 @@ domains:
     instances:
       - id: production
         name: Production
-        providerAlias: partner_production
-        realmId: partner_apps
+        realmId: keycloak_realm.partner_apps.id
         allowLocalhost: false
         scopes:
           oidc: []
           saml: []
 ```
 
-Domain IDs must be unique lowercase identifiers, such as `corporate` or `partner`; the display name can include your DNS domain. Domains are configuration groupings, not a rule restricting application callback URLs. Domain selection does not make any network requests. It selects which provider, realm, and scope catalog the generator uses. The merge request description records both domain and instance.
+Domain IDs must be unique lowercase identifiers, such as `corporate` or `partner`; the display name can include your DNS domain. Domains are configuration groupings, not a rule restricting application callback URLs. Domain selection does not make any network requests. It selects which realm reference and scope catalog the generator uses. The merge request description records both domain and instance.
+
+`realmId` is a Terraform reference, not a literal realm name. Examples include `keycloak_realm.applications.id`, `data.keycloak_realm.applications.id`, `var.realm_id`, or `local.application_realm`. The generator emits it without quotes and accepts attribute traversals only, preventing arbitrary HCL from being inserted. Terraform provider setup belongs in the surrounding repository; generated resources have no `provider` override. The former `providerAlias` setting is no longer needed.
+
+Scope example:
+
+```yaml
+scopes:
+  oidc:
+    - name: profile
+      enabledByDefault: true
+      required: true
+    - name: offline_access
+      enabledByDefault: false
+      required: false
+  saml: []
+```
+
+Here, `profile` is always on. `offline_access` starts off but may be enabled. If enabled, it joins `profile` in the same `default_scopes` list. To migrate older configuration, replace `assignment` with `enabledByDefault`, update literal realm names to Terraform references, and remove provider aliases. Existing browser overrides with the old schema must be updated or removed with **Use shared configuration**.
 
 Older flat `instances` configuration remains supported as a single **Default domain** for compatibility with browser overrides. To adopt the hierarchy, move `instances` under a `domains` entry and remove the top-level `instances` key. Do not configure both structures. If a browser still shows only Default domain, choose **Use shared configuration** to discard its old local override.
 
@@ -151,13 +167,13 @@ The detailed document records security controls, dependency approval requirement
 
 ## Generated Terraform
 
-Users fill in a request, validate, and copy or download Terraform and a merge request description. Existing realms and aliased providers are prerequisites. Certificate inputs are deferred; SAML client request signatures are disabled in this version. Responses and assertions use realm signing keys according to policy.
+Users fill in a request, validate, and copy or download Terraform and a merge request description. Existing realm references and provider configuration in the surrounding Terraform repository are prerequisites. Certificate inputs are deferred; SAML client request signatures are disabled in this version. Responses and assertions use realm signing keys according to policy.
 
 Each application downloads as a single file, such as `exampleapp.tf`, containing the client and all scope assignments. The file begins with `# Exampleapp #`. Resource identifiers are derived from the application name: `exampleapp_oidc_client` or `exampleapp_saml_client`. Scope assignment references use the same identifier. Spaces and punctuation become underscores, accents are normalized, and names starting with a number receive an `app_` prefix. Renaming an existing application can therefore change its Terraform addresses; reviewers must check the plan.
 
 `realm_id` always comes from the selected instance's `realmId`; requesters cannot edit it. `name` is the entered application name, and `enabled` is always `true`. Access type is a dropdown. Standard flow, implicit flow, direct access grants, and service accounts use keyboard-accessible switches whose values are emitted as Terraform booleans. Service accounts require a confidential client; switching to public turns this setting off.
 
-Only existing scopes are assigned. OIDC default scopes use `keycloak_openid_client_default_scopes`; optional scopes use a separate `keycloak_openid_client_optional_scopes` resource. These retain the selected provider, realm, and client reference. Each resource contains only its corresponding scope list. When an OIDC scope catalog is configured, both resources are emitted, even if a list is empty, to manage the complete selected assignments. SAML scope output continues to use `keycloak_client_scope_assignments`. Include every built-in and custom assignment you want to retain. No catalog means no assignment resource is emitted. Use a pinned Terraform provider version supporting the chosen resource types. If replacing resources already in Terraform state, review the state migration and plan before applying.
+Only existing scopes are assigned. OIDC uses one `keycloak_openid_client_default_scopes` resource containing all enabled scopes in `default_scopes`. SAML uses one `keycloak_saml_client_default_scopes` resource. Each references the configured unquoted realm and generated client, without a provider override. When a catalog exists, an empty selected list produces `default_scopes = []`; no catalog means no scope resource is emitted. Include every default assignment you want to retain. The app does not manage optional-scope assignments. Use a pinned Terraform provider version supporting the chosen resource types. If replacing resources already in Terraform state, review the state migration and plan before applying.
 
 The optional **Group mapper** switch appends a user-attribute mapper at the end of the same file. It is off by default. Standard values live in `groupMapper` in YAML: `nameSuffix: _group_mapper`, `userAttribute: role`, and `claimName: groups`. Both the resource identifier and its display name are generated as `exampleapp_group_mapper`; realm and client references match the generated application. Users need only toggle the switch.
 

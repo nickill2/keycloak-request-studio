@@ -33,6 +33,8 @@ policy:
     serviceAccounts: false
   samlSignDocuments: true
   samlSignAssertions: true
+# realmId is an existing Terraform reference, rendered without quotes.
+# Examples: keycloak_realm.applications.id or var.realm_id.
 # Domains contain their own independent instance catalogs.
 # IDs are stable identifiers; names are the labels shown in the form.
 # Instance IDs may be reused in different domains.
@@ -44,64 +46,62 @@ domains:
       - id: development
         name: Development · example
         description: Development and integration testing. Localhost callbacks are permitted.
-        providerAlias: development
-        realmId: applications
+        realmId: keycloak_realm.applications.id
         allowLocalhost: true
         # Scopes already exist in Keycloak. This app generates assignments only.
-        # assignment: default | optional | none
-        # required: true locks the configured assignment in the request form.
+        # enabledByDefault controls the initial switch position.
+        # required: true keeps the scope enabled.
         scopes:
           oidc:
             - name: profile
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: email
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: roles
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: web-origins
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: acr
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: basic
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: offline_access
-              assignment: optional
+              enabledByDefault: true
               required: false
           saml: []
       - id: production
         name: Production · example
         description: Live application integrations. HTTPS callbacks are required.
-        providerAlias: production
-        realmId: applications
+        realmId: keycloak_realm.applications.id
         allowLocalhost: false
         scopes:
           oidc:
             - name: profile
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: email
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: roles
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: web-origins
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: acr
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: basic
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: offline_access
-              assignment: none
+              enabledByDefault: false
               required: false
           saml: []
 
@@ -112,63 +112,61 @@ domains:
       - id: development
         name: Development · example
         description: Development and integration testing. Localhost callbacks are permitted.
-        providerAlias: secondary_development
-        realmId: secondary_applications
+        realmId: keycloak_realm.secondary_applications.id
         allowLocalhost: true
         # Scopes already exist in Keycloak. This app generates assignments only.
-        # assignment: default | optional | none
-        # required: true locks the configured assignment in the request form.
+        # enabledByDefault controls the initial switch position.
+        # required: true keeps the scope enabled.
         scopes:
           oidc:
             - name: profile
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: email
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: roles
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: web-origins
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: acr
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: basic
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: offline_access
-              assignment: optional
+              enabledByDefault: true
               required: false
           saml: []
       - id: production
         name: Production · example
         description: Live application integrations. HTTPS callbacks are required.
-        providerAlias: secondary_production
-        realmId: secondary_applications
+        realmId: keycloak_realm.secondary_applications.id
         allowLocalhost: false
         scopes:
           oidc:
             - name: profile
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: email
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: roles
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: web-origins
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: acr
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: basic
-              assignment: default
+              enabledByDefault: true
               required: true
             - name: offline_access
-              assignment: none
+              enabledByDefault: false
               required: false
           saml: []

@@ -13,14 +13,14 @@ import {
   findInstance,
   configuredDomains,
   mergeRequest,
+  terraformReference,
 } from "./dist/app.js";
 const config = {
   instances: [
     {
       id: "prod",
       name: "Production",
-      providerAlias: "prod",
-      realmId: "apps",
+      realmId: "keycloak_realm.apps.id",
       allowLocalhost: false,
     },
   ],
@@ -41,10 +41,11 @@ const request = {
   redirects: "https://app.example.com/callback",
   origins: "https://app.example.com",
 };
-test("OIDC uses selected provider, realm, and PKCE", () => {
+test("OIDC uses the configured realm reference and PKCE without a provider override", () => {
   assert.deepEqual(validate(request, config), {});
   const terraform = generate(request, config);
-  assert.match(terraform, /provider = keycloak.prod/);
+  assert.doesNotMatch(terraform, /^\s*provider\s*=/m);
+  assert.match(terraform, /realm_id = keycloak_realm\.apps\.id/);
   assert.match(terraform, /pkce_code_challenge_method = "S256"/);
   assert.match(terraform, /service_accounts_enabled = false/);
 });
@@ -116,10 +117,12 @@ test("SAML requires ACS and excludes certificates", () => {
   assert.match(terraform, /sign_assertions = true/);
   assert.doesNotMatch(terraform, /access_type|web_origins/);
 });
-test("config rejects injected provider aliases and duplicate IDs", () => {
+test("config rejects injected realm references and duplicate IDs", () => {
   assert.throws(() =>
     validateConfig({
-      instances: [{ ...config.instances[0], providerAlias: "prod\nmalicious" }],
+      instances: [
+        { ...config.instances[0], realmId: "var.realm_id\nmalicious" },
+      ],
     }),
   );
   assert.throws(() =>
@@ -134,8 +137,8 @@ test("predefined scopes enforce required assignments and reject unknown names", 
         ...config.instances[0],
         scopes: {
           oidc: [
-            { name: "profile", assignment: "default", required: true },
-            { name: "custom-api", assignment: "none", required: false },
+            { name: "profile", enabledByDefault: true, required: true },
+            { name: "custom-api", enabledByDefault: false, required: false },
           ],
         },
       },
@@ -143,18 +146,18 @@ test("predefined scopes enforce required assignments and reject unknown names", 
   };
   const value = {
     ...request,
-    scopes: { profile: "default", "custom-api": "optional" },
+    scopes: { profile: true, "custom-api": true },
   };
   assert.deepEqual(validate(value, scopeConfig), {});
   const terraform = generate(value, scopeConfig);
-  assert.ok(terraform.includes('default_scopes = ["profile"]'));
-  assert.ok(terraform.includes('optional_scopes = ["custom-api"]'));
+  assert.ok(terraform.includes('default_scopes = ["profile", "custom-api"]'));
+  assert.doesNotMatch(terraform, /optional_scopes/);
   assert.ok(
-    validate({ ...value, scopes: { profile: "none" } }, scopeConfig).scopes,
+    validate({ ...value, scopes: { profile: false } }, scopeConfig).scopes,
   );
   assert.ok(
     validate(
-      { ...value, scopes: { ...value.scopes, unknown: "default" } },
+      { ...value, scopes: { ...value.scopes, unknown: true } },
       scopeConfig,
     ).scopes,
   );
@@ -181,7 +184,7 @@ test("application file header, resource names, and scope references stay consist
       {
         ...config.instances[0],
         scopes: {
-          oidc: [{ name: "profile", assignment: "default", required: true }],
+          oidc: [{ name: "profile", enabledByDefault: true, required: true }],
         },
       },
     ],
@@ -189,7 +192,7 @@ test("application file header, resource names, and scope references stay consist
   const example = {
     ...request,
     name: "Exampleapp",
-    scopes: { profile: "default" },
+    scopes: { profile: true },
   };
   const terraform = generate(example, scopeConfig);
   assert.ok(terraform.startsWith("# Exampleapp #\n\n"));
@@ -213,7 +216,7 @@ test("application file header, resource names, and scope references stay consist
 test("realm always comes from instance configuration, ignoring request edits", () => {
   assert.match(
     generate({ ...request, realm: "master" }, config),
-    /realm_id = "apps"/,
+    /realm_id = keycloak_realm\.apps\.id/,
   );
   assert.throws(() =>
     validateConfig({ instances: [{ ...config.instances[0], realmId: "" }] }),
@@ -259,7 +262,7 @@ test("group mapper is optional and is appended after scope assignments", () => {
       {
         ...config.instances[0],
         scopes: {
-          oidc: [{ name: "profile", assignment: "default", required: true }],
+          oidc: [{ name: "profile", enabledByDefault: true, required: true }],
         },
       },
     ],
@@ -267,7 +270,7 @@ test("group mapper is optional and is appended after scope assignments", () => {
   const example = {
     ...request,
     name: "Exampleapp",
-    scopes: { profile: "default" },
+    scopes: { profile: true },
   };
   assert.equal(
     generate(example, scopeConfig),
@@ -284,14 +287,13 @@ test("group mapper is optional and is appended after scope assignments", () => {
   );
   assert.ok(
     mapperStart >
-      terraform.indexOf('resource "keycloak_openid_client_optional_scopes"'),
+      terraform.indexOf('resource "keycloak_openid_client_default_scopes"'),
   );
   assert.equal(
     terraform.slice(mapperStart),
     [
       'resource "keycloak_openid_user_attribute_protocol_mapper" "exampleapp_group_mapper" {',
-      "  provider = keycloak.prod",
-      '  realm_id = "apps"',
+      "  realm_id = keycloak_realm.apps.id",
       "  client_id = keycloak_openid_client.exampleapp_oidc_client.id",
       '  name = "exampleapp_group_mapper"',
       '  user_attribute = "role"',
@@ -402,8 +404,7 @@ test("custom audience adds a separate mapper with the configured client referenc
     terraform.slice(audienceStart),
     [
       'resource "keycloak_openid_audience_protocol_mapper" "exampleapp_audience_mapper" {',
-      "  provider = keycloak.prod",
-      '  realm_id = "apps"',
+      "  realm_id = keycloak_realm.apps.id",
       "  client_id = keycloak_openid_client.exampleapp_oidc_client.id",
       '  name = "exampleapp_audience_mapper"',
       '  included_custom_audience = "https://api.example.com"',
@@ -494,7 +495,7 @@ const domainConfig = {
         {
           ...config.instances[0],
           scopes: {
-            oidc: [{ name: "profile", assignment: "default", required: true }],
+            oidc: [{ name: "profile", enabledByDefault: true, required: true }],
           },
         },
       ],
@@ -505,16 +506,14 @@ const domainConfig = {
       instances: [
         {
           ...config.instances[0],
-          providerAlias: "secondary_prod",
-          realmId: "secondary_apps",
+          realmId: "keycloak_realm.secondary_apps.id",
           scopes: {
-            oidc: [{ name: "teams", assignment: "default", required: true }],
+            oidc: [{ name: "teams", enabledByDefault: true, required: true }],
           },
         },
         {
           ...config.instances[0],
           id: "testing",
-          providerAlias: "secondary_test",
         },
       ],
     },
@@ -526,26 +525,24 @@ test("domain-scoped lookup permits repeated instance IDs without mixing configur
   const selected = {
     ...request,
     domain: "secondary",
-    scopes: { teams: "default" },
+    scopes: { teams: true },
     groupMapper: true,
     customAudienceEnabled: true,
     customAudience: "api",
   };
   assert.deepEqual(validate(selected, domainConfig), {});
   assert.equal(
-    findInstance(selected, domainConfig).providerAlias,
-    "secondary_prod",
+    findInstance(selected, domainConfig).realmId,
+    "keycloak_realm.secondary_apps.id",
   );
   const terraform = generate(selected, domainConfig);
+  assert.doesNotMatch(terraform, /^\s*provider\s*=/m);
   assert.equal(
-    (terraform.match(/provider = keycloak.secondary_prod/g) || []).length,
-    5,
+    (terraform.match(/realm_id = keycloak_realm\.secondary_apps\.id/g) || [])
+      .length,
+    4,
   );
-  assert.equal(
-    (terraform.match(/realm_id = "secondary_apps"/g) || []).length,
-    5,
-  );
-  assert.doesNotMatch(terraform, /keycloak.prod|realm_id = "apps"/);
+  assert.doesNotMatch(terraform, /realm_id = keycloak_realm\.apps\.id/);
   assert.match(terraform, /default_scopes = \["teams"\]/);
   assert.match(
     mergeRequest(selected, domainConfig),
@@ -567,7 +564,7 @@ test("requests require a configured domain and an instance belonging to it", () 
   assert.throws(() => generate(wrongDomain, domainConfig));
   assert.ok(
     validate(
-      { ...request, domain: "secondary", scopes: { profile: "default" } },
+      { ...request, domain: "secondary", scopes: { profile: true } },
       domainConfig,
     ).scopes,
   );
@@ -602,15 +599,20 @@ test("legacy flat instance configuration remains usable as one default domain", 
   assert.deepEqual(validate({ ...request, domain: "default" }, config), {});
 });
 
-test("OIDC default and optional scopes use separate resource types and lists", () => {
+test("enabled scopes produce exactly one default-scopes resource", () => {
   const scopeConfig = {
     instances: [
       {
         ...config.instances[0],
         scopes: {
           oidc: [
-            { name: "profile", assignment: "default", required: true },
-            { name: "offline_access", assignment: "optional", required: false },
+            { name: "profile", enabledByDefault: true, required: false },
+            {
+              name: "offline_access",
+              enabledByDefault: false,
+              required: false,
+            },
+            { name: "email", enabledByDefault: true, required: false },
           ],
         },
       },
@@ -619,52 +621,44 @@ test("OIDC default and optional scopes use separate resource types and lists", (
   const terraform = generate(
     {
       ...request,
-      scopes: {
-        profile: "default",
-        offline_access: "optional",
-      },
+      scopes: { profile: true, offline_access: true, email: false },
     },
     scopeConfig,
   );
-  const defaults = terraform.match(
-    /resource "keycloak_openid_client_default_scopes" "portal_oidc_scopes" \{([\s\S]*?)\n\}/,
-  )?.[1];
-  const optional = terraform.match(
-    /resource "keycloak_openid_client_optional_scopes" "portal_oidc_optional_scopes" \{([\s\S]*?)\n\}/,
-  )?.[1];
-  assert.ok(defaults);
-  assert.ok(optional);
-  assert.match(defaults, /default_scopes = \["profile"\]/);
-  assert.doesNotMatch(defaults, /optional_scopes|offline_access/);
-  assert.match(optional, /optional_scopes = \["offline_access"\]/);
-  assert.doesNotMatch(optional, /default_scopes|profile/);
-  for (const block of [defaults, optional]) {
-    assert.match(block, /provider = keycloak.prod/);
-    assert.match(block, /realm_id = "apps"/);
-    assert.match(
-      block,
-      /client_id = keycloak_openid_client.portal_oidc_client.id/,
-    );
-  }
-  assert.doesNotMatch(terraform, /keycloak_client_scope_assignments/);
-  const noOptional = generate(
-    { ...request, scopes: { profile: "default", offline_access: "none" } },
-    scopeConfig,
+  assert.equal(
+    (terraform.match(/resource "keycloak_openid_client_default_scopes"/g) || [])
+      .length,
+    1,
   );
-  assert.match(noOptional, /optional_scopes = \[\]/);
+  assert.match(terraform, /default_scopes = \["profile", "offline_access"\]/);
+  assert.doesNotMatch(
+    terraform,
+    /optional_scopes|keycloak_client_scope_assignments|^\s*provider\s*=/m,
+  );
+  assert.match(
+    terraform,
+    /client_id = keycloak_openid_client.portal_oidc_client.id/,
+  );
+  assert.match(
+    generate({ ...request, scopes: {} }, scopeConfig),
+    /default_scopes = \[\]/,
+  );
   assert.doesNotMatch(
     generate(request, config),
-    /resource "keycloak_openid_client_(default|optional)_scopes"/,
+    /resource "keycloak_openid_client_default_scopes"/,
+  );
+  assert.ok(
+    validate({ ...request, scopes: { profile: "true" } }, scopeConfig).scopes,
   );
 });
 
-test("SAML scope assignments retain the SAML client reference", () => {
+test("SAML also uses a single protocol-appropriate default-scopes resource", () => {
   const scopeConfig = {
     instances: [
       {
         ...config.instances[0],
         scopes: {
-          saml: [{ name: "employee", assignment: "default", required: true }],
+          saml: [{ name: "employee", enabledByDefault: true, required: true }],
         },
       },
     ],
@@ -675,13 +669,14 @@ test("SAML scope assignments retain the SAML client reference", () => {
       protocol: "saml",
       acs: request.redirects,
       nameId: "email",
-      scopes: { employee: "default" },
+      scopes: { employee: true },
     },
     scopeConfig,
   );
-  assert.match(
-    terraform,
-    /resource "keycloak_client_scope_assignments" "portal_saml_scopes"/,
+  assert.equal(
+    (terraform.match(/resource "keycloak_saml_client_default_scopes"/g) || [])
+      .length,
+    1,
   );
   assert.match(
     terraform,
@@ -690,6 +685,36 @@ test("SAML scope assignments retain the SAML client reference", () => {
   assert.match(terraform, /default_scopes = \["employee"\]/);
   assert.doesNotMatch(
     terraform,
-    /keycloak_openid_client_(default|optional)_scopes/,
+    /optional_scopes|keycloak_client_scope_assignments|^\s*provider\s*=/m,
   );
+});
+
+test("realm references are unquoted and cannot inject arbitrary HCL", () => {
+  for (const realmId of [
+    "var.realm_id",
+    "local.application_realm",
+    "keycloak_realm.apps.id",
+    "data.keycloak_realm.apps.id",
+  ]) {
+    const realmConfig = { instances: [{ ...config.instances[0], realmId }] };
+    validateConfig(realmConfig);
+    assert.equal(terraformReference(realmId), realmId);
+    assert.ok(
+      generate(request, realmConfig).includes(`realm_id = ${realmId}\n`),
+    );
+    assert.ok(
+      !generate(request, realmConfig).includes(`realm_id = "${realmId}"`),
+    );
+  }
+  for (const realmId of [
+    "apps",
+    '"apps"',
+    'var.realm_id\n}\nresource "injected" "x" {',
+    "var.realm_id # comment",
+    "${var.realm_id}",
+  ]) {
+    const badConfig = { instances: [{ ...config.instances[0], realmId }] };
+    assert.throws(() => validateConfig(badConfig));
+    assert.throws(() => generate(request, badConfig));
+  }
 });

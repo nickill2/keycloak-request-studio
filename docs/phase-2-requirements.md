@@ -11,7 +11,8 @@ Users authenticate, complete an OIDC or SAML application request, and submit it 
 Preserve the current look, layout, workflow, and generated Terraform conventions when moving to React, including:
 
 - Domain selection followed by an instance belonging to that domain.
-- Instance-specific provider aliases, fixed realm IDs, and predefined scopes.
+- Instance-specific, unquoted Terraform realm references and predefined scopes. Generated resources use the repository's default provider configuration without explicit provider overrides.
+- Scope on/off switches, with configurable initial values; all selected scopes belong to one protocol-appropriate default-scopes resource.
 - OIDC and SAML clients, the 30-character application name limit, automatic resource names, and `enabled = true`.
 - Boolean switches, optional group mapping, and optional OIDC custom audience mapping.
 - One Terraform file per application, containing its client, scope assignments, and optional mappers.
@@ -60,7 +61,7 @@ ASP.NET Core application
 
 Prefer a small modular application over adding services without a demonstrated need. Serving the React assets from ASP.NET Core is the initial proposal; it avoids requiring a separate frontend runtime and permits same-origin requests. The frontend build toolchain still requires dependency review. Kubernetes must be the reference architecture, even if local development provides simpler conveniences.
 
-The backend generates final Terraform from validated request data and trusted application configuration. It must not trust a Terraform file, destination path, provider alias, realm, permissions, or identity supplied by the browser.
+The backend generates final Terraform from validated request data and trusted application configuration. It must not trust a Terraform file, destination path, realm reference, permissions, or identity supplied by the browser. Realm configuration permits validated Terraform attribute references, not arbitrary HCL expressions.
 
 ## Kubernetes, Helm, and ArgoCD
 
@@ -98,7 +99,7 @@ OIDC app sign-in and authority to call GitLab are separate concerns. Preserve pr
 
 ## Application-managed configuration
 
-Administrators manage operational/business configuration through the app: domains, instances, realm IDs, provider aliases, scope catalogs, mapper standards, validation policies, allowed GitLab destinations, and application permissions. Validate, authorize, audit, version, and persist configuration changes. Concurrent edits must not silently overwrite each other.
+Administrators manage operational/business configuration through the app: domains, instances, Terraform realm references, scope catalogs and initial on/off states, mapper standards, validation policies, allowed GitLab destinations, and application permissions. Validate, authorize, audit, version, and persist configuration changes. Concurrent edits must not silently overwrite each other.
 
 Deployment-managed startup settings may include binding/port configuration, public application URL, trusted proxies, initial OIDC trust and client credentials, secret/key locations, database connection settings if used, initial bootstrap settings, and essential logging/runtime settings. Keep the startup exception narrow and document every setting and why it belongs there.
 

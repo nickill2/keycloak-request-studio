@@ -218,6 +218,22 @@ export function resourceName(request) {
   return `${applicationSlug(request.name)}_${request.protocol}_client`;
 }
 
+// Realm configuration is a reference to an existing Terraform value, not a literal.
+// Accept attribute traversals only; never insert arbitrary HCL from configuration.
+export function terraformReference(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+$/.test(
+      value.trim(),
+    )
+  ) {
+    throw Error(
+      "realmId must be a Terraform reference, such as keycloak_realm.applications.id or var.realm_id.",
+    );
+  }
+  return value.trim();
+}
+
 const oidcBooleanFields = [
   "standardFlow",
   "implicitFlow",
@@ -400,28 +416,28 @@ export function validateConfig(config) {
             (scope) =>
               typeof scope.name !== "string" ||
               !scope.name.trim() ||
-              !["default", "optional", "none"].includes(scope.assignment) ||
+              typeof scope.enabledByDefault !== "boolean" ||
               typeof scope.required !== "boolean" ||
-              (scope.required && scope.assignment === "none"),
+              (scope.required && !scope.enabledByDefault),
           ) ||
           new Set(scopes.map((scope) => scope.name)).size !== scopes.length
         ) {
           throw Error(
-            "Scopes need unique names, an assignment (default, optional, none), and a required boolean.",
+            "Scopes need unique names, an enabledByDefault boolean, and a required boolean. Required scopes must start enabled.",
           );
         }
       }
       if (
         !instance.name ||
-        !/^[A-Za-z_][A-Za-z0-9_]*$/.test(instance.providerAlias) ||
         typeof instance.realmId !== "string" ||
         !instance.realmId.trim() ||
         typeof instance.allowLocalhost !== "boolean"
       ) {
         throw Error(
-          "Each instance needs a name, valid provider alias, realmId, and allowLocalhost boolean.",
+          "Each instance needs a name, realmId reference, and allowLocalhost boolean.",
         );
       }
+      terraformReference(instance.realmId);
     }
   }
   return config;
@@ -532,16 +548,14 @@ export function validate(request, config) {
     const selected = request.scopes || {};
     if (
       Object.entries(selected).some(
-        ([name, mode]) =>
+        ([name, enabled]) =>
           !catalog.some((scope) => scope.name === name) ||
-          !["default", "optional", "none"].includes(mode),
+          typeof enabled !== "boolean",
       ) ||
-      catalog.some(
-        (scope) => scope.required && selected[scope.name] !== scope.assignment,
-      )
+      catalog.some((scope) => scope.required && selected[scope.name] !== true)
     ) {
       errors.scopes =
-        "Choose only predefined scopes and retain required assignments.";
+        "Choose only predefined scopes and keep required scopes enabled.";
     }
     const urls = lines(request.redirects);
     const needsRedirects =
@@ -590,12 +604,12 @@ export function generate(request, config) {
       request.protocol === "oidc"
         ? "keycloak_openid_client"
         : "keycloak_saml_client";
+  const realmId = terraformReference(instance.realmId);
   const terraformLines = [
     `# ${request.name} #`,
     "",
     `resource "${resourceType}" "${resourceName(request)}" {`,
-    `  provider = keycloak.${instance.providerAlias}`,
-    `  realm_id = ${hcl(instance.realmId)}`,
+    `  realm_id = ${realmId}`,
     `  client_id = ${hcl(request.clientId)}`,
     `  name = ${hcl(request.name)}`,
     `  description = ${hcl(request.description + " | Owner: " + request.owner)}`,
@@ -630,47 +644,23 @@ export function generate(request, config) {
     "}",
   );
   if ((instance.scopes?.[request.protocol] || []).length) {
-    if (request.protocol === "oidc") {
-      // Default and optional scope resources each accept only their own list.
-      // Emit both, including empty lists, to preserve complete-set management.
-      for (const mode of ["default", "optional"]) {
-        const scopeNames = Object.entries(request.scopes || {})
-          .filter(([, assignment]) => assignment === mode)
-          .map(([name]) => hcl(name));
-        const scopeResourceName =
-          mode === "default"
-            ? `${applicationSlug(request.name)}_oidc_scopes`
-            : `${applicationSlug(request.name)}_oidc_optional_scopes`;
-        terraformLines.push(
-          "",
-          `# Assign existing ${mode} scopes for this client.`,
-          `resource "keycloak_openid_client_${mode}_scopes" "${scopeResourceName}" {`,
-          `  provider = keycloak.${instance.providerAlias}`,
-          `  realm_id = ${hcl(instance.realmId)}`,
-          `  client_id = ${resourceType}.${resourceName(request)}.id`,
-          `  ${mode}_scopes = [${scopeNames.join(", ")}]`,
-          "}",
-        );
-      }
-    } else {
-      terraformLines.push(
-        "",
-        "# Assign existing scopes; this list manages the complete set for this client.",
-        `resource "keycloak_client_scope_assignments" "${applicationSlug(request.name)}_${request.protocol}_scopes" {`,
-        `  provider = keycloak.${instance.providerAlias}`,
-        `  realm_id = ${hcl(instance.realmId)}`,
-        `  client_id = ${resourceType}.${resourceName(request)}.id`,
-      );
-      for (const mode of ["default", "optional"]) {
-        terraformLines.push(
-          `  ${mode}_scopes = [${Object.entries(request.scopes || {})
-            .filter(([, assignment]) => assignment === mode)
-            .map(([name]) => hcl(name))
-            .join(", ")}]`,
-        );
-      }
-      terraformLines.push("}");
-    }
+    const scopeResourceType =
+      request.protocol === "oidc"
+        ? "keycloak_openid_client_default_scopes"
+        : "keycloak_saml_client_default_scopes";
+    const scopeNames = instance.scopes[request.protocol]
+      .filter((scope) => request.scopes?.[scope.name] === true)
+      .map((scope) => hcl(scope.name));
+    // All enabled scopes are attached as defaults in one resource, even for an empty list.
+    terraformLines.push(
+      "",
+      "# Assign the selected existing scopes as defaults for this client.",
+      `resource "${scopeResourceType}" "${applicationSlug(request.name)}_${request.protocol}_scopes" {`,
+      `  realm_id = ${realmId}`,
+      `  client_id = ${resourceType}.${resourceName(request)}.id`,
+      `  default_scopes = [${scopeNames.join(", ")}]`,
+      "}",
+    );
   }
   if (request.groupMapper === true) {
     const mapper = groupMapperSettings(config);
@@ -684,8 +674,7 @@ export function generate(request, config) {
     terraformLines.push(
       "",
       `resource "${mapperResourceType}" "${mapperName}" {`,
-      `  provider = keycloak.${instance.providerAlias}`,
-      `  realm_id = ${hcl(instance.realmId)}`,
+      `  realm_id = ${realmId}`,
       `  client_id = ${resourceType}.${resourceName(request)}.id`,
       `  name = ${hcl(mapperName)}`,
       `  user_attribute = ${hcl(mapper.userAttribute)}`,
@@ -706,8 +695,7 @@ export function generate(request, config) {
     terraformLines.push(
       "",
       `resource "keycloak_openid_audience_protocol_mapper" "${mapperName}" {`,
-      `  provider = keycloak.${instance.providerAlias}`,
-      `  realm_id = ${hcl(instance.realmId)}`,
+      `  realm_id = ${realmId}`,
       `  client_id = keycloak_openid_client.${resourceName(request)}.id`,
       `  name = ${hcl(mapperName)}`,
       `  included_custom_audience = ${hcl(request.customAudience.trim())}`,
@@ -723,7 +711,7 @@ export function mergeRequest(request, config) {
     String(value)
       .replace(/[\r\n`<>]/g, " ")
       .trim();
-  return `Add ${request.protocol.toUpperCase()} client: ${cleanText(request.name)}\n\nDomain: ${cleanText(domain.name)}\nInstance: ${cleanText(instance.name)}\nRealm: ${cleanText(instance.realmId)}\nClient / entity ID: ${cleanText(request.clientId)}\nOwner: ${cleanText(request.owner)}\n\nPurpose\n${cleanText(request.description)}\n\nReview checklist\n- [ ] Confirm domain, instance, realm, and existing provider alias\n- [ ] Check client ID is unique in this realm\n- [ ] Review callback URLs and protocol settings with application owner\n- [ ] Run terraform fmt, validate, and review the GitLab pipeline plan\n- [ ] Obtain required approvals before merge\n`;
+  return `Add ${request.protocol.toUpperCase()} client: ${cleanText(request.name)}\n\nDomain: ${cleanText(domain.name)}\nInstance: ${cleanText(instance.name)}\nRealm: ${cleanText(instance.realmId)}\nClient / entity ID: ${cleanText(request.clientId)}\nOwner: ${cleanText(request.owner)}\n\nPurpose\n${cleanText(request.description)}\n\nReview checklist\n- [ ] Confirm domain, instance, and realm reference\n- [ ] Check client ID is unique in this realm\n- [ ] Review callback URLs and protocol settings with application owner\n- [ ] Run terraform fmt, validate, and review the GitLab pipeline plan\n- [ ] Obtain required approvals before merge\n`;
 }
 
 // The only network operation reads the YAML beside this script on our own host.
@@ -857,7 +845,7 @@ async function initializeApplication() {
       scopes: Object.fromEntries(
         [...document.querySelectorAll("[data-scope]")].map((element) => [
           element.dataset.scope,
-          element.value,
+          element.checked,
         ]),
       ),
     };
@@ -1143,18 +1131,19 @@ async function initializeApplication() {
     }
     for (const scope of catalog) {
       const label = document.createElement("label");
-      label.textContent = scope.name + (scope.required ? " · required" : "");
-      const select = document.createElement("select");
-      select.dataset.scope = scope.name;
-      select.setAttribute("aria-label", scope.name + " assignment");
-      selectOptions(select, [
-        ["none", "Not assigned"],
-        ["default", "Default · always included"],
-        ["optional", "Optional · requested by the application"],
-      ]);
-      select.value = scope.assignment;
-      select.disabled = scope.required;
-      label.append(select);
+      label.className = "switch";
+      const text = document.createElement("span");
+      text.textContent = scope.name + (scope.required ? " · required" : "");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.scope = scope.name;
+      input.setAttribute("role", "switch");
+      input.checked = scope.enabledByDefault;
+      input.disabled = scope.required;
+      const track = document.createElement("span");
+      track.className = "switch-track";
+      track.setAttribute("aria-hidden", "true");
+      label.append(text, input, track);
       container.append(label);
     }
   }
